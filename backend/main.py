@@ -26,6 +26,8 @@ from backend.question_segmenter import segment_ocr_document
 from shared.schemas import (
     EvaluationReport,
     ExamRubric,
+    MarksAggregationReport,
+    MarksAggregationRequest,
     OCRDocumentResponse,
     OverrideRequest,
     RegradeRequest,
@@ -538,7 +540,15 @@ def override_question_endpoint(
     target_q.override_note = payload.teacher_note
     target_q.needs_human_review = False
 
-    report.total_final_marks = round(sum(q.final_marks for q in report.questions), 2)
+    from backend.evaluator import apply_choice_and_total_rules
+
+    rubric = db.get_exam(report.exam_id) if report.exam_id else None
+    total_max, total_ai, total_final = apply_choice_and_total_rules(
+        report.questions, rubric=rubric
+    )
+    report.total_max_marks = total_max
+    report.total_ai_marks = total_ai
+    report.total_final_marks = total_final
     report.needs_review_count = sum(1 for q in report.questions if q.needs_human_review)
 
     db.add_audit_override(
@@ -550,3 +560,98 @@ def override_question_endpoint(
     )
     db.save_evaluation_result(submission_id, report, status="completed")
     return report
+
+
+# ---------------------------------------------------------------------------
+# Pure Marks Aggregator & Discrepancy Audit Endpoints
+# ---------------------------------------------------------------------------
+
+@app.post("/api/marks/aggregate", response_model=MarksAggregationReport)
+def aggregate_marks_endpoint(payload: MarksAggregationRequest) -> MarksAggregationReport:
+    from backend.marks_aggregator import (
+        parse_margin_marks_from_text,
+        reconcile_margin_and_cover_marks,
+    )
+
+    entries = list(payload.entries)
+    cover_entries = list(payload.cover_entries)
+    cover_total = payload.cover_total
+    unassigned: list[float] = []
+
+    if payload.raw_margin_text.strip():
+        parsed_m, parsed_total, parsed_unassigned = parse_margin_marks_from_text(
+            payload.raw_margin_text, source="margin"
+        )
+        entries.extend(parsed_m)
+        unassigned.extend(parsed_unassigned)
+        if cover_total is None and parsed_total is not None:
+            cover_total = parsed_total
+
+    if payload.raw_cover_text.strip():
+        parsed_c, parsed_c_total, _ = parse_margin_marks_from_text(
+            payload.raw_cover_text, source="cover_table"
+        )
+        cover_entries.extend(parsed_c)
+        if cover_total is None and parsed_c_total is not None:
+            cover_total = parsed_c_total
+
+    rubric = db.get_exam(payload.exam_id) if payload.exam_id else None
+    return reconcile_margin_and_cover_marks(
+        submission_id=payload.submission_id,
+        roll_number=payload.roll_number,
+        entries=entries,
+        cover_entries=cover_entries,
+        cover_total=cover_total,
+        unassigned_marks=unassigned,
+        rubric=rubric,
+    )
+
+
+@app.post("/api/submissions/{submission_id}/marks-audit", response_model=MarksAggregationReport)
+def audit_submission_marks_endpoint(
+    submission_id: str,
+    payload: Optional[MarksAggregationRequest] = None,
+) -> MarksAggregationReport:
+    from backend.marks_aggregator import (
+        parse_margin_marks_from_text,
+        reconcile_margin_and_cover_marks,
+    )
+
+    raw = db.get_submission_raw(submission_id)
+    if not raw:
+        raise HTTPException(status_code=404, detail="Submission not found.")
+
+    entries = list(payload.entries) if payload else []
+    cover_entries = list(payload.cover_entries) if payload else []
+    cover_total = payload.cover_total if payload else None
+    unassigned: list[float] = []
+
+    if not entries and raw.get("clean_markdown"):
+        parsed_m, parsed_total, parsed_unassigned = parse_margin_marks_from_text(
+            raw["clean_markdown"], source="margin"
+        )
+        entries.extend(parsed_m)
+        unassigned.extend(parsed_unassigned)
+        if cover_total is None and parsed_total is not None:
+            cover_total = parsed_total
+
+    if payload and payload.raw_cover_text.strip():
+        parsed_c, parsed_c_total, _ = parse_margin_marks_from_text(
+            payload.raw_cover_text, source="cover_table"
+        )
+        cover_entries.extend(parsed_c)
+        if cover_total is None and parsed_c_total is not None:
+            cover_total = parsed_c_total
+
+    exam_id = (payload.exam_id if payload and payload.exam_id else None) or raw.get("exam_id")
+    rubric = db.get_exam(exam_id) if exam_id else None
+
+    return reconcile_margin_and_cover_marks(
+        submission_id=submission_id,
+        roll_number=raw["roll_number"],
+        entries=entries,
+        cover_entries=cover_entries,
+        cover_total=cover_total,
+        unassigned_marks=unassigned,
+        rubric=rubric,
+    )

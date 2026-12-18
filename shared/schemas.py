@@ -27,6 +27,7 @@ class QuestionRubric(BaseModel):
     question_text: str
     max_marks: float = Field(ge=0.0)
     question_type: Literal["short_answer", "long_answer", "numerical", "diagram_heavy"]
+    choice_group: Optional[str] = None
     criteria: list[RubricCriterion] = Field(default_factory=list)
 
 
@@ -38,6 +39,8 @@ class ExamRubric(BaseModel):
     title: str
     total_marks: float = Field(ge=0.0)
     is_locked: bool = False
+    choice_group_limits: dict[str, int] = Field(default_factory=dict)
+    max_attempts: Optional[int] = Field(default=None, ge=1)
     questions: list[QuestionRubric] = Field(default_factory=list)
 
 
@@ -162,6 +165,8 @@ class CriterionEvaluation(BaseModel):
     awarded_points: float = Field(ge=0.0)
     student_quote: Optional[str] = None
     quote_verified: bool = False
+    unverified_quote_held: bool = False
+    held_points: float = Field(default=0.0, ge=0.0)
     reason: str = ""
 
 
@@ -174,6 +179,7 @@ class QuestionEvaluation(BaseModel):
     final_marks: float = Field(ge=0.0)
     raw_transcript: str
     clean_active_text: str
+    attempt_status: Literal["attempted", "unattempted", "extra_not_counted"] = "attempted"
     mark_spread_delta: float = Field(default=0.0, ge=0.0)
     needs_human_review: bool = False
     review_reasons: list[str] = Field(default_factory=list)
@@ -181,6 +187,54 @@ class QuestionEvaluation(BaseModel):
     diagram_crops: list[str] = Field(default_factory=list)
     teacher_overridden: bool = False
     override_note: Optional[str] = None
+
+
+# ---------------------------------------------------------------------------
+# Pure Marks Aggregator Contracts (Examiner Margin Marks <-> Cover Total)
+# ---------------------------------------------------------------------------
+
+class MarginMarkEntry(BaseModel):
+    """Single examiner-assigned mark entry from a margin box or cover marks table."""
+
+    question_no: str
+    marks: float = Field(ge=0.0)
+    max_marks: Optional[float] = Field(default=None, ge=0.0)
+    page_number: Optional[int] = Field(default=None, ge=1)
+    source: Literal["margin", "cover_table", "manual"] = "margin"
+    raw_text: str = ""
+
+
+class MarksAggregationRequest(BaseModel):
+    """Input payload for deterministic marks aggregation and discrepancy auditing."""
+
+    submission_id: str = "MANUAL"
+    roll_number: str = "UNKNOWN"
+    exam_id: Optional[str] = None
+    entries: list[MarginMarkEntry] = Field(default_factory=list)
+    cover_entries: list[MarginMarkEntry] = Field(default_factory=list)
+    cover_total: Optional[float] = Field(default=None, ge=0.0)
+    raw_margin_text: str = ""
+    raw_cover_text: str = ""
+
+
+class MarksAggregationReport(BaseModel):
+    """Audited reconciliation between examiner margin marks and cover-page totals."""
+
+    submission_id: str
+    roll_number: str
+    entries: list[MarginMarkEntry] = Field(default_factory=list)
+    cover_entries: list[MarginMarkEntry] = Field(default_factory=list)
+    counted_questions: list[str] = Field(default_factory=list)
+    extra_questions: list[str] = Field(default_factory=list)
+    margin_sum: float = 0.0
+    cover_total: Optional[float] = None
+    discrepancy: Optional[float] = None
+    is_matched: Optional[bool] = None
+    duplicate_questions: list[str] = Field(default_factory=list)
+    mismatched_questions: list[str] = Field(default_factory=list)
+    unassigned_marks: list[float] = Field(default_factory=list)
+    needs_human_review: bool = False
+    review_reasons: list[str] = Field(default_factory=list)
 
 
 class EvaluationReport(BaseModel):

@@ -59,7 +59,8 @@ def build_printable_student_report_md(report: EvaluationReport) -> str:
     ]
 
     for q in report.questions:
-        lines.append(f"## {q.question_no} — {q.final_marks} / {q.max_marks}")
+        suffix = f" [{q.attempt_status}]" if q.attempt_status != "attempted" else ""
+        lines.append(f"## {q.question_no} — {q.final_marks} / {q.max_marks}{suffix}")
         if q.needs_human_review:
             lines.append(f"- **Needs Human Review:** {', '.join(q.review_reasons)}")
         if q.teacher_overridden:
@@ -69,7 +70,10 @@ def build_printable_student_report_md(report: EvaluationReport) -> str:
         lines.append(f"> {q.clean_active_text or '(empty)'}")
         lines.append("")
         for c in q.criteria_breakdown:
-            status = "Verified" if c.quote_verified else "Unverified"
+            if c.unverified_quote_held:
+                status = f"Unverified — Held {c.held_points} pts"
+            else:
+                status = "Verified" if c.quote_verified else "Unverified"
             quote = f'`"{c.student_quote}"` ({status})' if c.student_quote else "No quote"
             lines.append(
                 f"- **{c.criterion_id}** ({c.awarded_points}/{c.max_points}): {c.reason} | {quote}"

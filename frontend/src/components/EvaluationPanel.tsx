@@ -155,6 +155,8 @@ export function EvaluationPanel({
               >
                 <span>
                   {q.question_no}: {q.final_marks}/{q.max_marks}
+                  {q.attempt_status === "extra_not_counted" ? " (extra)" : ""}
+                  {q.attempt_status === "unattempted" ? " (blank)" : ""}
                 </span>
                 {q.needs_human_review && (
                   <AlertTriangle className="h-3.5 w-3.5 text-amber-600" aria-hidden="true" />
@@ -210,6 +212,8 @@ export function EvaluationPanel({
                           <>
                             <CheckCircle2 className="h-3 w-3" aria-hidden="true" /> Verified
                           </>
+                        ) : crit.unverified_quote_held ? (
+                          `Held (${crit.held_points ?? 0} pts unverified)`
                         ) : (
                           "Unverified Quote"
                         )}

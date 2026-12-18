@@ -192,7 +192,10 @@ async def test_delta_y_sensitivity_and_deferral_triggers() -> None:
         provider=provider,
     )
     assert q_eval_hall.needs_human_review is True
+    assert q_eval_hall.ai_awarded_marks == 0.0
     assert q_eval_hall.criteria_breakdown[0].quote_verified is False
+    assert q_eval_hall.criteria_breakdown[0].unverified_quote_held is True
+    assert q_eval_hall.criteria_breakdown[0].held_points == 1.0
     assert any("Unverified student quote" in r for r in q_eval_hall.review_reasons)
     assert any("Diagram/Table" in r for r in q_eval_hall.review_reasons)
 

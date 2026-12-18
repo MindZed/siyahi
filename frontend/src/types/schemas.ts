@@ -23,6 +23,7 @@ export interface QuestionRubric {
   question_text: string;
   max_marks: number;
   question_type: QuestionType;
+  choice_group?: string | null;
   criteria: RubricCriterion[];
 }
 
@@ -32,6 +33,8 @@ export interface ExamRubric {
   title: string;
   total_marks: number;
   is_locked: boolean;
+  choice_group_limits?: Record<string, number>;
+  max_attempts?: number | null;
   questions: QuestionRubric[];
 }
 
@@ -91,6 +94,8 @@ export interface CriterionEvaluation {
   awarded_points: number;
   student_quote?: string | null;
   quote_verified: boolean;
+  unverified_quote_held?: boolean;
+  held_points?: number;
   reason: string;
 }
 
@@ -101,6 +106,7 @@ export interface QuestionEvaluation {
   final_marks: number;
   raw_transcript: string;
   clean_active_text: string;
+  attempt_status?: "attempted" | "unattempted" | "extra_not_counted";
   mark_spread_delta: number;
   needs_human_review: boolean;
   review_reasons: string[];
