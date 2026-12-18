@@ -30,7 +30,9 @@ except ImportError:  # pragma: no cover - local static inspection fallback
 
 APP_NAME = "exam-grader-ocr"
 VOLUME_NAME = "exam-grader-weights"
+VLLM_CACHE_VOLUME_NAME = "exam-grader-vllm-cache"
 SECRET_NAME = "exam-grader-secrets"
+DEFAULT_VLM_MODEL_ID = "RedHatAI/Qwen3.5-9B-FP8-dynamic"
 
 STRUCK_PATTERN = re.compile(r"\[struck:\s*(.*?)\]", re.IGNORECASE | re.DOTALL)
 UNCLEAR_PATTERN = re.compile(r"\[unclear:\s*([^/\]]+?)/([^\]]+?)\]", re.IGNORECASE)
@@ -76,11 +78,21 @@ image = (
         "qwen-vl-utils",
         "hf-transfer",
     )
-    .env({"HF_HUB_ENABLE_HF_TRANSFER": "1", "VLLM_ENABLE_V1_MULTIPROCESSING": "0"})
+    .env(
+        {
+            "HF_HUB_ENABLE_HF_TRANSFER": "1",
+            "VLLM_ENABLE_V1_MULTIPROCESSING": "0",
+            "TORCHINDUCTOR_COMPILE_THREADS": "1",
+            "VLLM_CACHE_ROOT": "/root/.cache/vllm",
+            "TRITON_CACHE_DIR": "/root/.cache/vllm/triton",
+            "TORCHINDUCTOR_CACHE_DIR": "/root/.cache/vllm/inductor",
+        }
+    )
     .add_local_python_source("modal_worker")
 )
 
 volume = modal.Volume.from_name(VOLUME_NAME, create_if_missing=True)
+vllm_cache_vol = modal.Volume.from_name(VLLM_CACHE_VOLUME_NAME, create_if_missing=True)
 app = modal.App(APP_NAME)
 
 
@@ -119,12 +131,16 @@ def _resize_for_vlm(pil_img: Any, max_long_edge: int = 1280) -> Any:
 @app.cls(
     image=image,
     gpu="L40S",
+    region="us-east",
     min_containers=0,
     max_containers=1,
-    scaledown_window=90,
+    scaledown_window=30,
     timeout=300,
     startup_timeout=300,
-    volumes={"/root/.cache/huggingface": volume},
+    volumes={
+        "/root/.cache/huggingface": volume,
+        "/root/.cache/vllm": vllm_cache_vol,
+    },
     secrets=[modal.Secret.from_name(SECRET_NAME)],
     enable_memory_snapshot=True,
     experimental_options={"enable_gpu_snapshot": True},
@@ -138,8 +154,9 @@ class OCRService:
         from PIL import Image
         from transformers import AutoImageProcessor, AutoModelForObjectDetection
 
-        # Run vLLM engine in-process cleanly for Modal serverless containers
+        # Single-process vLLM + compile thread safety for Modal GPU snapshots
         os.environ["VLLM_ENABLE_V1_MULTIPROCESSING"] = "0"
+        os.environ["TORCHINDUCTOR_COMPILE_THREADS"] = "1"
 
         self.layout_device = "cuda" if torch.cuda.is_available() else "cpu"
         print(f"[OCRService] Loading PP-DocLayoutV3 on {self.layout_device}...")
@@ -150,26 +167,31 @@ class OCRService:
         )
         self.layout_model.eval()
 
-        vlm_id = os.environ.get("VLM_MODEL_ID", "Qwen/Qwen3.5-9B")
+        vlm_id = os.environ.get("VLM_MODEL_ID", DEFAULT_VLM_MODEL_ID).strip() or DEFAULT_VLM_MODEL_ID
         self.model_id = vlm_id
         self.backend_engine = "vllm"
         self.llm = None
         self.hf_processor = None
         self.hf_model = None
+        self._is_sleeping = False
 
-        dummy = Image.new("RGB", (224, 224), "white")
+        # Realistic OCR warmup image shape so Triton/GDN kernels compile during snap=True
+        dummy = Image.new("RGB", (1024, 1024), "white")
 
         try:
             from vllm import LLM
 
-            quantization = os.environ.get("VLM_QUANTIZATION", "fp8_per_tensor").strip() or None
+            is_prequantized = "fp8" in vlm_id.lower() or "awq" in vlm_id.lower() or "gptq" in vlm_id.lower()
+            quantization = None if is_prequantized else (os.environ.get("VLM_QUANTIZATION", "fp8_per_tensor").strip() or None)
             llm_kwargs: dict[str, Any] = {
                 "model": vlm_id,
                 "trust_remote_code": True,
                 "max_model_len": 8192,
-                "gpu_memory_utilization": 0.88,
+                "kv_cache_memory_bytes": 2 * 1024**3,  # 2 GiB cap (max_num_seqs=2 * 8192)
                 "enable_prefix_caching": True,
+                "enable_sleep_mode": True,
                 "enforce_eager": False,
+                "compilation_config": {"cudagraph_capture_sizes": [1, 2]},
                 "limit_mm_per_prompt": {"image": 1, "video": 0},
                 "skip_mm_profiling": True,
                 "mm_processor_kwargs": {"min_pixels": 200704, "max_pixels": 1003520},
@@ -178,16 +200,39 @@ class OCRService:
             if quantization and quantization.lower() != "none":
                 llm_kwargs["quantization"] = quantization
 
-            print("[OCRService] Initializing vLLM engine...")
+            print(f"[OCRService] Initializing vLLM engine for {vlm_id} (sleep_mode=True, kv_cap=2GiB)...")
             try:
                 self.llm = LLM(**llm_kwargs)
-            except Exception:
+            except Exception as init_err:
+                print(f"[OCRService] Primary vLLM kwargs failed ({init_err}); retrying without optional snapshot tuning...")
                 llm_kwargs.pop("quantization", None)
+                llm_kwargs.pop("kv_cache_memory_bytes", None)
+                llm_kwargs.pop("enable_sleep_mode", None)
+                llm_kwargs.pop("compilation_config", None)
+                llm_kwargs["gpu_memory_utilization"] = 0.50
                 self.llm = LLM(**llm_kwargs)
 
-            print("[OCRService] Running vLLM warmup image check...")
+            print("[OCRService] Running vLLM 1024x1024 warmup image check...")
             self._run_vlm(dummy, "Read text.", temperature=0.0, max_tokens=8)
-            print("[OCRService] vLLM ready!")
+
+            # Persist compiled Triton/Inductor kernels & HF weights for faster future cold boots
+            for vol, name in ((volume, "weights"), (vllm_cache_vol, "vllm_cache")):
+                try:
+                    vol.commit()
+                except Exception as commit_err:
+                    print(f"[OCRService] Volume commit warning ({name}): {commit_err}")
+
+            # Discard empty KV cache and offload weights to CPU RAM before Modal takes GPU snapshot
+            if hasattr(self.llm, "sleep") and llm_kwargs.get("enable_sleep_mode"):
+                try:
+                    print("[OCRService] Sleeping vLLM (level=1) before GPU snapshot...")
+                    self.llm.sleep(level=1)
+                    self._is_sleeping = True
+                except Exception as sleep_err:
+                    print(f"[OCRService] vLLM sleep(level=1) skipped ({sleep_err})")
+                    self._is_sleeping = False
+
+            print("[OCRService] vLLM snapshot state ready!")
         except Exception as vllm_err:
             import gc
             print(f"[OCRService] vLLM init/image check failed ({vllm_err}); falling back to native transformers BF16.")
@@ -220,6 +265,15 @@ class OCRService:
             )
             self.hf_model.eval()
             self._run_vlm(dummy, "Read text.", temperature=0.0, max_tokens=8)
+
+    @modal.enter(snap=False)
+    def wake(self) -> None:
+        if self.backend_engine == "vllm" and self.llm is not None and getattr(self, "_is_sleeping", False):
+            t0 = time.perf_counter()
+            print("[OCRService] Waking vLLM from sleep(level=1)...")
+            self.llm.wake_up()
+            self._is_sleeping = False
+            print(f"[OCRService] vLLM awake in {time.perf_counter() - t0:.2f}s!")
 
     def _run_vlm(
         self,
