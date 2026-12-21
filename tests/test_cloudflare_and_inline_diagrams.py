@@ -12,7 +12,11 @@ from backend.cloudflare_client import (
     _build_layout_context_block,
     _extract_vlm_diagram_crops,
 )
-from backend.document_renderer import build_markdown_variants
+from backend.document_renderer import (
+    build_markdown_variants,
+    render_pen_to_print_pdf,
+    save_diagram_crops,
+)
 from shared.schemas import LayoutRegion, OCRDocumentResponse, PageOCR
 
 
@@ -145,3 +149,50 @@ def test_layout_context_block_includes_diagram_marker_instructions() -> None:
     assert "PP-DocLayoutV3" in ctx
     assert "p1_r1" in ctx
     assert "[[DIAGRAM:<region_id>]]" in ctx
+
+
+def test_pdf_renders_inline_diagram_image_successfully(tmp_path: Path) -> None:
+    crop_img = Image.new("RGB", (320, 180), "lightblue")
+    buf = io.BytesIO()
+    crop_img.save(buf, format="PNG")
+    crop_b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+
+    ocr = OCRDocumentResponse(
+        submission_id="SUB_pdf_inline",
+        engine_used="cf:@cf/qwen/qwen3.8-27b",
+        processing_time_sec=1.0,
+        pages=[
+            PageOCR(
+                page_number=1,
+                width=1000,
+                height=1400,
+                full_markdown=(
+                    "## Q1\n"
+                    "Paragraph before diagram.\n\n"
+                    "[[DIAGRAM:p1_r1:Block diagram]]\n\n"
+                    "Paragraph after diagram."
+                ),
+                regions=[
+                    LayoutRegion(
+                        region_id="p1_r1",
+                        label="diagram",
+                        confidence=0.95,
+                        bbox=[100, 300, 800, 700],
+                        crop_base64=crop_b64,
+                    )
+                ],
+            )
+        ],
+    )
+    crops_dir = tmp_path / "crops"
+    saved = save_diagram_crops(ocr, crops_dir)
+    assert "p1_r1" in saved and saved["p1_r1"].exists()
+
+    clean_md, _ = build_markdown_variants(ocr, crops_rel_dir="crops")
+    pdf_path = tmp_path / "out.pdf"
+    render_pen_to_print_pdf(clean_md, pdf_path, title="Inline Test", crops_dir=crops_dir)
+    assert pdf_path.exists()
+    assert pdf_path.stat().st_size > 2000
+    # Verify PDF contains an embedded XObject Image stream
+    raw_pdf = pdf_path.read_bytes()
+    assert b"/Subtype /Image" in raw_pdf
