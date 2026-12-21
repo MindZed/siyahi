@@ -181,6 +181,7 @@ class ModalOCRClient:
 
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
+        self.last_cf_neurons_used: float = 0.0
 
     @retry(
         retry=retry_if_exception_type((httpx.TransportError, httpx.HTTPStatusError)),
@@ -204,12 +205,29 @@ class ModalOCRClient:
         self,
         submission_id: str,
         pages: list[PreprocessedPage],
-        engine: Literal["vlm", "paddle_trocr"] = "vlm",
+        engine: Literal["vlm", "paddle_trocr", "cf_gemma4", "cf_qwen38"] = "vlm",
         mode: Literal["hybrid", "strict_regions", "whole_page"] = "hybrid",
         enable_sensitivity_sampling: bool = False,
         k_samples: int = 3,
     ) -> OCRDocumentResponse:
-        """Send anonymized page images to Modal (or local mock if MOCK_MODAL=true)."""
+        """Send anonymized page images to Cloudflare Workers AI or Modal (or local mock)."""
+        if engine in ("cf_gemma4", "cf_qwen38"):
+            if (
+                self.settings.cloudflare_account_id.strip()
+                and self.settings.cloudflare_api_token.strip()
+            ):
+                from backend.cloudflare_client import CloudflareOCRClient
+
+                cf_client = CloudflareOCRClient(self.settings)
+                resp = await cf_client.transcribe(submission_id, pages, engine=engine)
+                self.last_cf_neurons_used = cf_client.last_neurons_used
+                return resp
+            if self.settings.mock_modal:
+                return _build_mock_ocr_response(submission_id, pages, engine)
+            raise ValueError(
+                "Cloudflare credentials (CLOUDFLARE_ACCOUNT_ID / CLOUDFLARE_API_TOKEN) are not configured."
+            )
+
         if self.settings.mock_modal:
             return _build_mock_ocr_response(submission_id, pages, engine)
 

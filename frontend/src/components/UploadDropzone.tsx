@@ -16,7 +16,7 @@ import type { ExamListItem, SubmissionSummary } from "@/types/schemas";
 export function UploadDropzone() {
   const [exams, setExams] = useState<ExamListItem[]>([]);
   const [selectedExamId, setSelectedExamId] = useState<string>("");
-  const [engine, setEngine] = useState<"vlm" | "paddle_trocr">("vlm");
+  const [engine, setEngine] = useState<"cf_gemma4" | "cf_qwen38" | "vlm" | "paddle_trocr">("cf_gemma4");
   const [mode, setMode] = useState<"hybrid" | "whole_page" | "strict_regions">("hybrid");
   const [skipCoverPage, setSkipCoverPage] = useState(true);
   const [sensitivitySampling, setSensitivitySampling] = useState(false);
@@ -145,10 +145,16 @@ export function UploadDropzone() {
             <select
               id="ocr-engine"
               value={engine}
-              onChange={(e) => setEngine(e.target.value as "vlm" | "paddle_trocr")}
+              onChange={(e) =>
+                setEngine(
+                  e.target.value as "cf_gemma4" | "cf_qwen38" | "vlm" | "paddle_trocr"
+                )
+              }
               className="mt-1.5 min-h-[44px] w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-[#0F172A] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
             >
-              <option value="vlm">PP-DocLayoutV3 + Qwen3.5-9B (Primary)</option>
+              <option value="cf_gemma4">Cloudflare Gemma 4 26B (Fast &amp; Cheap — ~330/day free)</option>
+              <option value="cf_qwen38">Cloudflare Qwen 3.8 27B (High Accuracy — ~42/day free)</option>
+              <option value="vlm">Modal PP-DocLayoutV3 + Qwen3.5-9B (GPU)</option>
               <option value="paddle_trocr">PaddleOCR + TrOCR (Arm A Baseline)</option>
             </select>
           </div>

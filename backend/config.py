@@ -31,12 +31,20 @@ class Settings(BaseSettings):
     # Modal.com Serverless GPU OCR
     modal_ocr_vlm_url: str = ""
     modal_ocr_baseline_url: str = ""
+    modal_ocr_layout_url: str = ""
     modal_api_key: str = ""
     mock_modal: bool = True
     modal_gpu_name: str = "L40S"
     modal_gpu_rate_per_hr: float = Field(default=1.95, ge=0.0)
     modal_credit_limit_usd: float = Field(default=30.0, gt=0.0)
     modal_baseline_spent_usd: float = Field(default=1.65, ge=0.0)
+
+    # Cloudflare Workers AI Serverless Vision OCR
+    cloudflare_account_id: str = ""
+    cloudflare_api_token: str = ""
+    cloudflare_gemma_model: str = "@cf/google/gemma-4-26b-a4b-it"
+    cloudflare_qwen_model: str = "@cf/qwen/qwen3.8-27b"
+    cloudflare_neuron_rate_per_1k_usd: float = Field(default=0.011, ge=0.0)
 
     # Variable AI Grader Provider (Phase 4)
     grader_provider: str = "gemini"

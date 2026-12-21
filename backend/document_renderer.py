@@ -99,6 +99,62 @@ def save_diagram_crops(ocr: OCRDocumentResponse, crops_dir: str | Path) -> dict[
     return saved
 
 
+DIAGRAM_MARKER_RE = re.compile(r"\[\[DIAGRAM:\s*([A-Za-z0-9_\-]+)(?::\s*([^\]]*))?\]\]")
+
+
+def _inject_inline_diagrams(text: str, diagram_refs: list, crops_rel_dir: str) -> str:
+    """Place extracted diagram PNG links inline right where they appeared in the answer script.
+
+    Priority:
+    1. Explicit `[[DIAGRAM:<region_id>]]` or `[[DIAGRAM:<region_id>:<desc>]]` markers.
+    2. In-order `[diagram: ...]` tags matched sequentially to remaining diagram crops.
+    3. Any leftover unreferenced diagram crops appended at the end so none are lost.
+    """
+    if not diagram_refs:
+        return text
+
+    by_id = {r.region_id: r for r in diagram_refs}
+    used_ids: set[str] = set()
+
+    def _replace_marker(match: re.Match[str]) -> str:
+        rid = match.group(1).strip()
+        desc = (match.group(2) or "").strip()
+        if rid in by_id:
+            used_ids.add(rid)
+            alt = f"Diagram {rid} — {desc}" if desc else f"Diagram {rid}"
+            return f"![{alt}]({crops_rel_dir}/{rid}.png)"
+        return match.group(0)
+
+    out = DIAGRAM_MARKER_RE.sub(_replace_marker, text)
+
+    remaining = [r for r in diagram_refs if r.region_id not in used_ids]
+    rem_idx = 0
+
+    def _replace_tag(match: re.Match[str]) -> str:
+        nonlocal rem_idx
+        raw_desc = match.group(1).strip()
+        # Strip any internal `| box: ...` coordinate hint from alt text
+        desc = re.sub(r"\s*\|\s*box:\s*[\d\s,]+$", "", raw_desc, flags=re.IGNORECASE).strip()
+        if rem_idx < len(remaining):
+            region = remaining[rem_idx]
+            rem_idx += 1
+            used_ids.add(region.region_id)
+            alt = f"Diagram {region.region_id} — {desc}" if desc else f"Diagram {region.region_id}"
+            return f"![{alt}]({crops_rel_dir}/{region.region_id}.png)"
+        return match.group(0)
+
+    out = DIAGRAM_TAG_PATTERN.sub(_replace_tag, out)
+
+    leftovers = [r for r in diagram_refs if r.region_id not in used_ids]
+    if leftovers:
+        links = "\n".join(
+            f"![Diagram {r.region_id}]({crops_rel_dir}/{r.region_id}.png)"
+            for r in leftovers
+        )
+        out = f"{out}\n\n{links}".strip()
+    return out
+
+
 def build_markdown_variants(
     ocr: OCRDocumentResponse,
     crops_rel_dir: str = "crops",
@@ -122,17 +178,13 @@ def build_markdown_variants(
         annotated = STRUCK_PATTERN.sub(lambda m: f"~~{m.group(1).strip()}~~", raw)
         annotated = re.sub(r"\n{3,}", "\n\n", annotated).strip()
 
-        # Append inline links for extracted visual diagram crops on this page
+        # Inject inline diagram crop links right at their original positions in the answer script
         diagram_refs = [
             r for r in page.regions if r.crop_base64 and r.label == "diagram"
         ]
         if diagram_refs:
-            links = "\n".join(
-                f"![Diagram {r.region_id}]({crops_rel_dir}/{r.region_id}.png)"
-                for r in diagram_refs
-            )
-            clean = f"{clean}\n\n{links}".strip()
-            annotated = f"{annotated}\n\n{links}".strip()
+            clean = _inject_inline_diagrams(clean, diagram_refs, crops_rel_dir)
+            annotated = _inject_inline_diagrams(annotated, diagram_refs, crops_rel_dir)
 
         clean_pages.append(clean)
         annotated_pages.append(annotated)

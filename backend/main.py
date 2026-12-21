@@ -66,7 +66,7 @@ async def _run_submission_pipeline(
     input_file_path: Path,
     original_filename: str,
     exam_id: Optional[str],
-    engine: Literal["vlm", "paddle_trocr"],
+    engine: Literal["vlm", "paddle_trocr", "cf_gemma4", "cf_qwen38"],
     mode: Literal["hybrid", "strict_regions", "whole_page"],
     skip_cover_page: bool,
     enable_sensitivity_sampling: bool,
@@ -123,11 +123,17 @@ async def _run_submission_pipeline(
         )
 
         wall_time_sec = round(time.perf_counter() - pipeline_t0, 2)
-        estimated_cost_usd = (
-            0.0
-            if settings.mock_modal
-            else round(ocr_resp.processing_time_sec * (settings.modal_gpu_rate_per_hr / 3600.0), 6)
-        )
+        if engine in ("cf_gemma4", "cf_qwen38"):
+            estimated_cost_usd = round(
+                (client.last_cf_neurons_used / 1000.0) * settings.cloudflare_neuron_rate_per_1k_usd,
+                6,
+            )
+        elif settings.mock_modal:
+            estimated_cost_usd = 0.0
+        else:
+            estimated_cost_usd = round(
+                ocr_resp.processing_time_sec * (settings.modal_gpu_rate_per_hr / 3600.0), 6
+            )
 
         db.save_ocr_result(
             submission_id=submission_id,
@@ -289,7 +295,7 @@ async def upload_submissions(
     background_tasks: BackgroundTasks,
     files: list[UploadFile] = File(...),
     exam_id: Optional[str] = Form(default=None),
-    engine: Literal["vlm", "paddle_trocr"] = Form(default="vlm"),
+    engine: Literal["vlm", "paddle_trocr", "cf_gemma4", "cf_qwen38"] = Form(default="cf_gemma4"),
     mode: Literal["hybrid", "strict_regions", "whole_page"] = Form(default="hybrid"),
     skip_cover_page: bool = Form(default=True),
     enable_sensitivity_sampling: bool = Form(default=False),
