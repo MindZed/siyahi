@@ -24,7 +24,6 @@ from PIL import Image
 from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential
 
 from backend.config import Settings
-from modal_worker.prompts import VERBATIM_OCR_SYSTEM_PROMPT
 from shared.schemas import (
     LayoutRegion,
     OCRDocumentResponse,
@@ -32,6 +31,24 @@ from shared.schemas import (
     PreprocessedPage,
     UnclearSpan,
 )
+
+try:
+    from modal_worker.prompts import VERBATIM_OCR_SYSTEM_PROMPT
+except ImportError:
+    VERBATIM_OCR_SYSTEM_PROMPT = """You are a strict forensic handwriting transcriber for university exam scripts and academic notes.
+Transcribe EVERY visible word, number, heading, table cell, and mathematical symbol verbatim.
+NEVER fix student spelling or grammar errors. NEVER guess missing formula parts or complete unfinished sentences.
+
+Rules:
+1. Wrap any crossed-out or scratched-out text in `[struck: ...]`.
+2. If a handwritten word or digit is genuinely ambiguous between two plausible readings, output `[unclear: reading1/reading2]`.
+3. Format mathematical equations in standard LaTeX (`$...$` inline or `$$...$$` display).
+4. Format tabular grids in clean GitHub Markdown table syntax (`| col1 | col2 |`).
+5. Preserve question markers (e.g., `Q1`, `Ans 2(a)`), headings (`#`, `##`), bullet/numbered lists, and fenced code/pseudocode blocks where written.
+6. If a visual diagram, flowchart, tree, or packet box appears, output `[diagram: brief literal description of labeled boxes, nodes, and arrows only]`.
+7. Ignore faint ink bleeding through from the back of the paper or adjacent facing-page edges.
+
+Output ONLY the transcription."""
 
 STRUCK_PATTERN = re.compile(r"\[struck:\s*(.*?)\]", re.IGNORECASE | re.DOTALL)
 UNCLEAR_PATTERN = re.compile(r"\[unclear:\s*([^/\]]+?)/([^\]]+?)\]", re.IGNORECASE)
