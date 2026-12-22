@@ -75,12 +75,16 @@ def _encode_jpeg_b64(path: str | Path, max_long_edge: int = 1280, quality: int =
     return base64.b64encode(buf.getvalue()).decode("ascii"), orig_w, orig_h
 
 
-def _crop_padded_png_b64(path: str | Path, bbox: list[int], pad_ratio: float = 0.025) -> tuple[str, list[int]]:
-    """Crop region from original full-resolution image with smart proportional padding."""
+def _crop_padded_png_b64(path: str | Path, bbox: list[int], pad_ratio: float = 0.045) -> tuple[str, list[int]]:
+    """Crop region from original full-resolution image with generous proportional padding.
+
+    Extra breathing room (4.5%, clamped 32-90px) prevents VLM bounding-box jitter from
+    clipping outer arrow tips (e.g. `-> end`) or bottom node borders on handwritten sketches.
+    """
     with Image.open(path) as img:
         rgb = img.convert("RGB")
         w, h = rgb.size
-        pad = max(16, min(40, int(max(w, h) * pad_ratio)))
+        pad = max(32, min(90, int(max(w, h) * pad_ratio)))
         x1 = max(0, min(w - 1, int(bbox[0]) - pad))
         y1 = max(0, min(h - 1, int(bbox[1]) - pad))
         x2 = max(x1 + 1, min(w, int(bbox[2]) + pad))
@@ -152,8 +156,8 @@ def _merge_nearby_diagram_groups(
     items: list[dict],
     width: int,
     height: int,
-    gap_x_ratio: float = 0.06,
-    gap_y_ratio: float = 0.05,
+    gap_x_ratio: float = 0.07,
+    gap_y_ratio: float = 0.06,
 ) -> list[dict]:
     """Merge overlapping or nearby diagram boxes into one clean union diagram per connected sketch.
 
