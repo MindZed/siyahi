@@ -91,7 +91,19 @@ def _crop_padded_png_b64(path: str | Path, bbox: list[int], pad_ratio: float = 0
     return base64.b64encode(buf.getvalue()).decode("ascii"), [x1, y1, x2, y2]
 
 
+def _collapse_identical_unclear(text: str) -> str:
+    """Collapse accidental identical unclear spans like `[unclear: CPU/CPU]` -> `CPU`."""
+    def _repl(match: re.Match[str]) -> str:
+        a = match.group(1).strip()
+        b = match.group(2).strip()
+        if a.lower() == b.lower():
+            return a
+        return match.group(0)
+    return UNCLEAR_PATTERN.sub(_repl, text)
+
+
 def _extract_tags(raw_text: str) -> tuple[str, list[str], list[UnclearSpan]]:
+    raw_text = _collapse_identical_unclear(raw_text)
     struck_spans = [m.group(1).strip() for m in STRUCK_PATTERN.finditer(raw_text) if m.group(1).strip()]
     without_struck = STRUCK_PATTERN.sub("", raw_text)
     unclear_spans = [
@@ -413,6 +425,7 @@ class CloudflareOCRClient:
         if text.startswith("```"):
             text = re.sub(r"^```(?:markdown|md)?\s*\n", "", text, flags=re.IGNORECASE)
             text = re.sub(r"\n```\s*$", "", text).strip()
+        text = _collapse_identical_unclear(text)
         return text, neurons
 
     async def transcribe(
@@ -437,7 +450,11 @@ class CloudflareOCRClient:
             # Stage 2: Build strict verbatim prompt (zero-extra rule)
             prompt_parts = [
                 "Transcribe this handwritten page verbatim into structured Markdown following all rules. "
-                "Maintain exact reading order across columns, headings, tables, formulas, and annotations."
+                "Maintain exact reading order across columns, headings, tables, formulas, and annotations.\n"
+                "STRICT ZERO-EXTRA RULES:\n"
+                "- Do NOT repeat or summarize labels from inside a diagram as extra bullet points outside the diagram.\n"
+                "- Preserve parenthetical examples (e.g. '(File transfer, web browsing)') and exact student wording verbatim.\n"
+                "- Only emit `[unclear: a/b]` when `a` and `b` are genuinely DIFFERENT plausible readings (never `[unclear: X/X]`)."
             ]
             if layout_context:
                 prompt_parts.append(layout_context)
@@ -445,9 +462,10 @@ class CloudflareOCRClient:
                 prompt_parts.append(
                     "For each complete handwritten diagram, flowchart, state machine, tree, or sketch, output "
                     "EXACTLY ONE single tag enclosing ALL of its boxes, nodes, labels, and arrows together:\n"
-                    "`[diagram: brief literal description of the whole diagram | box: y1,x1,y2,x2]`\n"
+                    "`[diagram: short literal list of node labels only | box: y1,x1,y2,x2]`\n"
                     "on its own line AT THAT EXACT POSITION using normalized 0-1000 coordinates (top,left,bottom,right). "
-                    "NEVER emit separate tags for individual boxes, nodes, or arrows inside the same diagram."
+                    "NEVER emit separate tags for individual boxes, nodes, or arrows inside the same diagram. "
+                    "Do NOT guess arrow directions you cannot clearly trace."
                 )
             user_prompt = "\n\n".join(prompt_parts)
 

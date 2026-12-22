@@ -366,7 +366,7 @@ class Database:
         return [self._row_to_summary(r) for r in rows]
 
     def get_modal_usage_totals(self) -> dict:
-        """Return aggregated submission count, pages, OCR seconds, and tracked GPU USD."""
+        """Return aggregated submission count, pages, OCR seconds, Modal GPU USD, and CF USD separately."""
         with self.connect() as conn:
             row = conn.execute(
                 """
@@ -375,7 +375,24 @@ class Database:
                     COALESCE(SUM(page_count), 0) AS total_pages,
                     COALESCE(SUM(ocr_time_sec), 0.0) AS total_ocr_time_sec,
                     COALESCE(AVG(ocr_time_sec), 0.0) AS avg_ocr_time_sec,
-                    COALESCE(SUM(estimated_cost_usd), 0.0) AS siyahi_gpu_cost_usd
+                    COALESCE(SUM(
+                        CASE
+                            WHEN engine_used LIKE 'cf:%' OR engine_used LIKE 'cf_%' THEN 0.0
+                            ELSE COALESCE(estimated_cost_usd, 0.0)
+                        END
+                    ), 0.0) AS siyahi_gpu_cost_usd,
+                    COALESCE(SUM(
+                        CASE
+                            WHEN engine_used LIKE 'cf:%' OR engine_used LIKE 'cf_%' THEN COALESCE(estimated_cost_usd, 0.0)
+                            ELSE 0.0
+                        END
+                    ), 0.0) AS siyahi_cf_cost_usd,
+                    COALESCE(SUM(
+                        CASE
+                            WHEN engine_used LIKE 'cf:%' OR engine_used LIKE 'cf_%' THEN 1
+                            ELSE 0
+                        END
+                    ), 0) AS cf_submissions
                 FROM submissions
                 WHERE ocr_time_sec IS NOT NULL
                 """
@@ -386,6 +403,8 @@ class Database:
             "total_ocr_time_sec": round(float(row["total_ocr_time_sec"] or 0.0), 2),
             "avg_ocr_time_sec": round(float(row["avg_ocr_time_sec"] or 0.0), 2),
             "siyahi_gpu_cost_usd": round(float(row["siyahi_gpu_cost_usd"] or 0.0), 6),
+            "siyahi_cf_cost_usd": round(float(row["siyahi_cf_cost_usd"] or 0.0), 6),
+            "cf_submissions": int(row["cf_submissions"] or 0),
         }
 
     # ------------------------------------------------------------------

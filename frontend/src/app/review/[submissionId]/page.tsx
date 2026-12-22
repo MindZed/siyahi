@@ -116,7 +116,11 @@ export default function ReviewDeskPage() {
                     <span className="font-mono font-medium text-[#0F172A]">
                       {detail.submission.wall_time_sec.toFixed(2)}s
                     </span>{" "}
-                    ({detail.submission.ocr_time_sec?.toFixed(2) ?? "?"}s GPU
+                    ({detail.submission.ocr_time_sec?.toFixed(2) ?? "?"}s{" "}
+                    {detail.submission.engine_used.startsWith("cf:") ||
+                    detail.submission.engine_used.startsWith("cf_")
+                      ? "OCR"
+                      : "GPU"}
                     {detail.submission.estimated_cost_usd !== null &&
                     detail.submission.estimated_cost_usd !== undefined
                       ? ` · $${detail.submission.estimated_cost_usd.toFixed(4)}`

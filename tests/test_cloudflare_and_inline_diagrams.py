@@ -241,3 +241,41 @@ def test_nine_fragmented_vlm_boxes_merge_into_single_diagram_crop(tmp_path: Path
     assert r.bbox[1] <= 540 and r.bbox[3] >= 1620
     assert updated_md.count("[[DIAGRAM:") == 1
     assert "Explanation after diagram." in updated_md
+
+
+def test_identical_unclear_collapses_and_latex_arrows_render() -> None:
+    from backend.cloudflare_client import _collapse_identical_unclear
+    from backend.document_renderer import latex_to_readable_text
+
+    assert _collapse_identical_unclear("[unclear: CPU/CPU]") == "CPU"
+    assert _collapse_identical_unclear("[unclear: cpu/CPU]") == "cpu"
+    assert _collapse_identical_unclear("[unclear: 11.53/11.58]") == "[unclear: 11.53/11.58]"
+    assert latex_to_readable_text(r"A \leftrightarrow B \leftarrow C \rightarrow D") == "A ↔ B ← C → D"
+    assert latex_to_readable_text(r"\text{\_\_\_}") == "___"
+
+
+def test_usage_totals_separates_modal_gpu_and_cloudflare_costs(tmp_path: Path) -> None:
+    from backend.database import Database
+    from shared.schemas import OCRDocumentResponse
+
+    db = Database(tmp_path / "test.db")
+    db.create_submission("SUB_gpu", "R1", "a.png", engine_used="vlm")
+    db.save_ocr_result(
+        "SUB_gpu",
+        OCRDocumentResponse(submission_id="SUB_gpu", engine_used="vlm", processing_time_sec=10.0, pages=[]),
+        clean_markdown="hi",
+        annotated_markdown="hi",
+        estimated_cost_usd=0.005,
+    )
+    db.create_submission("SUB_cf", "R2", "b.png", engine_used="cf:@cf/google/gemma-4-26b-a4b-it")
+    db.save_ocr_result(
+        "SUB_cf",
+        OCRDocumentResponse(submission_id="SUB_cf", engine_used="cf:@cf/google/gemma-4-26b-a4b-it", processing_time_sec=8.0, pages=[]),
+        clean_markdown="hi",
+        annotated_markdown="hi",
+        estimated_cost_usd=0.0002,
+    )
+    totals = db.get_modal_usage_totals()
+    assert totals["siyahi_gpu_cost_usd"] == 0.005
+    assert totals["siyahi_cf_cost_usd"] == 0.0002
+    assert totals["cf_submissions"] == 1

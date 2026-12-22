@@ -64,6 +64,16 @@ export function TranscriptEditor({
     return annotatedMarkdown || cleanMarkdown;
   }, [activeQuestionTranscript, ocr, annotatedMarkdown, cleanMarkdown]);
 
+  const unreferencedDiagramCrops = useMemo(() => {
+    const inlineIds = new Set<string>();
+    const re = /\[\[DIAGRAM:\s*([A-Za-z0-9_\-]+)/gi;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(rawForensicSource)) !== null) {
+      inlineIds.add(m[1]);
+    }
+    return Object.entries(diagramCropMap).filter(([rid]) => !inlineIds.has(rid));
+  }, [diagramCropMap, rawForensicSource]);
+
   const handleResolveUnclear = (rawTag: string, chosen: string) => {
     const updated = draftMarkdown.includes(rawTag)
       ? draftMarkdown.replace(rawTag, chosen)
@@ -266,13 +276,13 @@ export function TranscriptEditor({
               )}
             </div>
 
-            {Object.keys(diagramCropMap).length > 0 && (
+            {unreferencedDiagramCrops.length > 0 && (
               <div className="space-y-2 border-t border-slate-200 pt-3">
                 <div className="text-xs font-bold uppercase tracking-wider text-[#475569]">
-                  Extracted Diagram Crops
+                  Additional Extracted Diagram Crops
                 </div>
                 <div className="grid grid-cols-1 gap-2">
-                  {Object.entries(diagramCropMap).map(([rid, url]) => (
+                  {unreferencedDiagramCrops.map(([rid, url]) => (
                     <div key={rid} className="rounded-lg border border-slate-200 p-2.5">
                       <div className="mb-1 font-mono text-[11px] text-[#475569]">{rid}</div>
                       <img

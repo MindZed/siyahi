@@ -47,9 +47,14 @@ LATEX_SYMBOLS = {
     r"\times": "×",
     r"\cdot": "·",
     r"\pm": "±",
+    r"\leftrightarrow": "↔",
+    r"\Leftrightarrow": "⇔",
+    r"\longleftarrow": "←",
+    r"\longrightarrow": "→",
     r"\rightarrow": "→",
     r"\to": "→",
     r"\leftarrow": "←",
+    r"\Leftarrow": "⇐",
     r"\Rightarrow": "⇒",
     r"\alpha": "α",
     r"\beta": "β",
@@ -157,6 +162,13 @@ def _inject_inline_diagrams(text: str, diagram_refs: list, crops_rel_dir: str) -
     return out
 
 
+def _collapse_identical_unclear(text: str) -> str:
+    return UNCLEAR_PATTERN.sub(
+        lambda m: m.group(1).strip() if m.group(1).strip().lower() == m.group(2).strip().lower() else m.group(0),
+        text,
+    )
+
+
 def build_markdown_variants(
     ocr: OCRDocumentResponse,
     crops_rel_dir: str = "crops",
@@ -169,6 +181,7 @@ def build_markdown_variants(
         raw = page.full_markdown.strip()
         if not raw and page.regions:
             raw = "\n\n".join(r.raw_text for r in page.regions if r.raw_text)
+        raw = _collapse_identical_unclear(raw)
 
         # Clean Markdown: strip [struck: ...], pick primary [unclear: a/b] reading
         clean = STRUCK_PATTERN.sub("", raw)
@@ -386,7 +399,7 @@ def render_pen_to_print_pdf(
                     iw, ih = pil_im.size
                 scale = min(usable_w / float(max(1, iw)), (85 * mm) / float(max(1, ih)), 1.0)
                 story.append(RLImage(str(resolved), width=iw * scale, height=ih * scale))
-                story.append(Paragraph(f"<i>{html.escape(alt_text)}</i>", sub_style))
+                story.append(Paragraph(f"<i>{_format_inline_html(alt_text)}</i>", sub_style))
                 story.append(Spacer(1, 5))
             i += 1
             continue
