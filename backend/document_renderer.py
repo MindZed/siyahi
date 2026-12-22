@@ -77,8 +77,10 @@ def latex_to_readable_text(expr: str) -> str:
     text = re.sub(r"\\bar\{([A-Za-z0-9])\}", lambda m: f"{m.group(1)}-bar", text)
     for _ in range(3):
         text = re.sub(r"\\frac\{([^{}]+)\}\{([^{}]+)\}", r"(\1) / (\2)", text)
-    for k, v in LATEX_SYMBOLS.items():
-        text = text.replace(k, v)
+    # Replace longest LaTeX commands first so `\le` never corrupts `\leftarrow` into `≤ftarrow`
+    for k in sorted(LATEX_SYMBOLS.keys(), key=len, reverse=True):
+        text = text.replace(k, LATEX_SYMBOLS[k])
+    text = text.replace(r"\_", "_")
     text = re.sub(r"_\{([^{}]+)\}", r"_\1", text)
     text = re.sub(r"\^\{([^{}]+)\}", r"^\1", text)
     text = text.replace("{", "").replace("}", "")
