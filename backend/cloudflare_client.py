@@ -59,7 +59,7 @@ DIAGRAM_BOX_PATTERN = re.compile(
 DIAGRAM_MARKER_REF_RE = re.compile(r"\[\[DIAGRAM:\s*([A-Za-z0-9_\-]+)\s*\]\]")
 
 
-def _encode_jpeg_b64(path: str | Path, max_long_edge: int = 1600, quality: int = 90) -> tuple[str, int, int]:
+def _encode_jpeg_b64(path: str | Path, max_long_edge: int = 1280, quality: int = 88) -> tuple[str, int, int]:
     """Encode image as JPEG base64, preserving original dimensions for crop mapping."""
     with Image.open(path) as img:
         rgb = img.convert("RGB")
@@ -136,6 +136,90 @@ def _build_layout_context_block(layout_regions: list[LayoutRegion], width: int, 
     return "\n".join(lines)
 
 
+def _merge_nearby_diagram_groups(
+    items: list[dict],
+    width: int,
+    height: int,
+    gap_x_ratio: float = 0.06,
+    gap_y_ratio: float = 0.05,
+) -> list[dict]:
+    """Merge overlapping or nearby diagram boxes into one clean union diagram per connected sketch.
+
+    Prevents VLMs / layout detectors from shredding a single flowchart or state diagram
+    into 6-10 separate tiny node/arrow boxes.
+    """
+    if len(items) <= 1:
+        return [
+            {
+                "primary_order": m["order"],
+                "orders": [m["order"]],
+                "raw_bbox": m["raw_bbox"],
+                "desc": m["desc"],
+                "tokens": [m["placeholder"]],
+            }
+            for m in items
+        ]
+
+    gap_x = max(24.0, width * gap_x_ratio)
+    gap_y = max(24.0, height * gap_y_ratio)
+    n = len(items)
+    parent = list(range(n))
+
+    def _find(i: int) -> int:
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    def _is_near(a: list[int], b: list[int]) -> bool:
+        return not (
+            a[2] + gap_x < b[0]
+            or b[2] + gap_x < a[0]
+            or a[3] + gap_y < b[1]
+            or b[3] + gap_y < a[1]
+        )
+
+    for i in range(n):
+        for j in range(i + 1, n):
+            if _is_near(items[i]["raw_bbox"], items[j]["raw_bbox"]):
+                parent[_find(i)] = _find(j)
+
+    grouped: dict[int, list[dict]] = {}
+    for i, item in enumerate(items):
+        grouped.setdefault(_find(i), []).append(item)
+
+    merged: list[dict] = []
+    for members in grouped.values():
+        members.sort(key=lambda m: m["order"])
+        union_bbox = [
+            min(m["raw_bbox"][0] for m in members),
+            min(m["raw_bbox"][1] for m in members),
+            max(m["raw_bbox"][2] for m in members),
+            max(m["raw_bbox"][3] for m in members),
+        ]
+        # Keep unique descriptions concise
+        seen_descs: list[str] = []
+        for m in members:
+            d = m["desc"].strip()
+            if d and d not in seen_descs:
+                seen_descs.append(d)
+        if len(seen_descs) <= 2:
+            combined_desc = "; ".join(seen_descs)
+        else:
+            combined_desc = f"{seen_descs[0]}; {seen_descs[1]} (+{len(seen_descs) - 2} components)"
+        merged.append(
+            {
+                "primary_order": members[0]["order"],
+                "orders": [m["order"] for m in members],
+                "raw_bbox": union_bbox,
+                "desc": combined_desc,
+                "tokens": [m["placeholder"] for m in members],
+            }
+        )
+    merged.sort(key=lambda m: m["primary_order"])
+    return merged
+
+
 def _extract_vlm_diagram_crops(
     page_number: int,
     image_path: str | Path,
@@ -144,12 +228,12 @@ def _extract_vlm_diagram_crops(
     markdown_text: str,
     existing_regions: list[LayoutRegion],
 ) -> tuple[str, list[LayoutRegion]]:
-    """Crop any VLM-located `[diagram: desc | box: y1,x1,y2,x2]` sketches into PNG regions."""
-    new_regions = list(existing_regions)
-    next_idx = len(new_regions) + 1
+    """Crop VLM-located `[diagram: desc | box: y1,x1,y2,x2]` sketches into merged PNG regions."""
+    raw_items: list[dict] = []
+    order = 0
 
-    def _replace(match: re.Match[str]) -> str:
-        nonlocal next_idx
+    def _collect(match: re.Match[str]) -> str:
+        nonlocal order
         desc = match.group(1).strip()
         ny1, nx1, ny2, nx2 = (int(match.group(i)) for i in (2, 3, 4, 5))
         # Clamp normalized 0..1000 coords
@@ -163,27 +247,53 @@ def _extract_vlm_diagram_crops(
             int((nx2 / 1000.0) * width),
             int((ny2 / 1000.0) * height),
         ]
-        # Skip tiny accidental boxes (< 20px)
-        if (raw_bbox[2] - raw_bbox[0]) < 20 or (raw_bbox[3] - raw_bbox[1]) < 20:
+        # Skip tiny accidental boxes (< 24px)
+        if (raw_bbox[2] - raw_bbox[0]) < 24 or (raw_bbox[3] - raw_bbox[1]) < 24:
             return f"[diagram: {desc}]"
 
+        placeholder = f"@@DIAG_TMP_{order}@@"
+        raw_items.append(
+            {
+                "order": order,
+                "placeholder": placeholder,
+                "raw_bbox": raw_bbox,
+                "desc": desc,
+            }
+        )
+        order += 1
+        return placeholder
+
+    updated_md = DIAGRAM_BOX_PATTERN.sub(_collect, markdown_text)
+    if not raw_items:
+        return updated_md, list(existing_regions)
+
+    merged_items = _merge_nearby_diagram_groups(raw_items, width, height)
+    new_regions = list(existing_regions)
+    next_idx = len(new_regions) + 1
+
+    for group in merged_items:
         region_id = f"p{page_number}_d{next_idx}"
         next_idx += 1
-        crop_b64, padded_bbox = _crop_padded_png_b64(image_path, raw_bbox)
+        crop_b64, padded_bbox = _crop_padded_png_b64(image_path, group["raw_bbox"])
+        desc = group["desc"]
         new_regions.append(
             LayoutRegion(
                 region_id=region_id,
                 label="diagram",
-                confidence=0.80,
+                confidence=0.82,
                 bbox=padded_bbox,
                 raw_text=f"[diagram: {desc}]",
                 clean_active_text=f"[diagram: {desc}]",
                 crop_base64=crop_b64,
             )
         )
-        return f"[[DIAGRAM:{region_id}:{desc}]]"
+        # First occurrence gets the single merged diagram marker; remove duplicates from the same sketch
+        first_tok = group["tokens"][0]
+        updated_md = updated_md.replace(first_tok, f"[[DIAGRAM:{region_id}:{desc}]]")
+        for dup_tok in group["tokens"][1:]:
+            updated_md = updated_md.replace(dup_tok, "")
 
-    updated_md = DIAGRAM_BOX_PATTERN.sub(_replace, markdown_text)
+    updated_md = re.sub(r"\n{3,}", "\n\n", updated_md).strip()
     return updated_md, new_regions
 
 
@@ -207,6 +317,9 @@ class CloudflareOCRClient:
             else self.settings.cloudflare_gemma_model
         )
 
+    # Class-level circuit breaker so a cold/slow layout worker doesn't add delay to every page
+    _layout_backoff_until: float = 0.0
+
     async def _fetch_layout_regions(
         self,
         page: PreprocessedPage,
@@ -214,9 +327,11 @@ class CloudflareOCRClient:
         width: int,
         height: int,
     ) -> list[LayoutRegion]:
-        """Optional PP-DocLayoutV3 layout detection call when MODAL_OCR_LAYOUT_URL is set."""
+        """Fast-fail optional PP-DocLayoutV3 call when MODAL_OCR_LAYOUT_URL is set."""
         layout_url = (self.settings.modal_ocr_layout_url or "").strip()
         if not layout_url:
+            return []
+        if time.monotonic() < CloudflareOCRClient._layout_backoff_until:
             return []
         headers = {"Content-Type": "application/json"}
         if self.settings.modal_api_key:
@@ -228,14 +343,18 @@ class CloudflareOCRClient:
             "image_base64": image_b64,
         }
         try:
-            async with httpx.AsyncClient(timeout=60.0, follow_redirects=True) as client:
+            timeout = httpx.Timeout(connect=2.5, read=5.0, write=5.0, pool=2.5)
+            async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
                 resp = await client.post(layout_url, json=payload, headers=headers)
                 if resp.status_code != 200:
+                    CloudflareOCRClient._layout_backoff_until = time.monotonic() + 60.0
                     return []
                 data = resp.json()
                 raw_regions = data.get("regions", [])
                 return [LayoutRegion.model_validate(r) for r in raw_regions]
         except Exception:
+            # Back off 60s so subsequent pages stay fast (~9-12s) instead of waiting on a cold worker
+            CloudflareOCRClient._layout_backoff_until = time.monotonic() + 60.0
             return []
 
     @retry(
@@ -324,9 +443,11 @@ class CloudflareOCRClient:
                 prompt_parts.append(layout_context)
             else:
                 prompt_parts.append(
-                    "Whenever a handwritten diagram, flowchart, graph, tree, or sketch appears, output "
-                    "`[diagram: brief literal description of visible labels/arrows only | box: y1,x1,y2,x2]` "
-                    "on its own line AT THAT EXACT POSITION using normalized 0-1000 coordinates (top,left,bottom,right)."
+                    "For each complete handwritten diagram, flowchart, state machine, tree, or sketch, output "
+                    "EXACTLY ONE single tag enclosing ALL of its boxes, nodes, labels, and arrows together:\n"
+                    "`[diagram: brief literal description of the whole diagram | box: y1,x1,y2,x2]`\n"
+                    "on its own line AT THAT EXACT POSITION using normalized 0-1000 coordinates (top,left,bottom,right). "
+                    "NEVER emit separate tags for individual boxes, nodes, or arrows inside the same diagram."
                 )
             user_prompt = "\n\n".join(prompt_parts)
 

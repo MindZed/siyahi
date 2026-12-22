@@ -196,3 +196,48 @@ def test_pdf_renders_inline_diagram_image_successfully(tmp_path: Path) -> None:
     # Verify PDF contains an embedded XObject Image stream
     raw_pdf = pdf_path.read_bytes()
     assert b"/Subtype /Image" in raw_pdf
+
+
+def test_nine_fragmented_vlm_boxes_merge_into_single_diagram_crop(tmp_path: Path) -> None:
+    """Regression test from real OS scheduler script (SUB_4bc1b5f2, 2539x3382)."""
+    w, h = 2539, 3382
+    img_path = tmp_path / "os_script.png"
+    Image.new("RGB", (w, h), "white").save(img_path)
+
+    # Convert pixel boxes back to normalized 0..1000 [y1,x1,y2,x2]
+    px_boxes = [
+        ("box labeled partially executed", [962, 534, 1715, 902]),
+        ("arrow swapped out to ready queue", [493, 805, 1055, 1088]),
+        ("arrow ready queue to CPU", [924, 1008, 1741, 1257]),
+        ("arrow CPU to end", [1940, 1076, 2426, 1223]),
+        ("arrow CPU to I/O waiting queues", [1331, 1143, 2020, 1460]),
+        ("arrow I/O waiting queues to I/O", [721, 1380, 1411, 1629]),
+        ("arrow I/O to ready queue", [670, 1380, 1030, 1629]),
+        ("arrow CPU to swap out", [1635, 602, 2020, 817]),
+        ("arrow swap in to ready queue", [518, 602, 877, 817]),
+    ]
+    lines = ["# Medium Term Scheduler", ""]
+    for desc, (x1, y1, x2, y2) in px_boxes:
+        ny1, nx1 = int(round(y1 / h * 1000)), int(round(x1 / w * 1000))
+        ny2, nx2 = int(round(y2 / h * 1000)), int(round(x2 / w * 1000))
+        lines.append(f"[diagram: {desc} | box: {ny1},{nx1},{ny2},{nx2}]")
+    lines.append("\nExplanation after diagram.")
+    raw_md = "\n".join(lines)
+
+    updated_md, regions = _extract_vlm_diagram_crops(
+        page_number=1,
+        image_path=img_path,
+        width=w,
+        height=h,
+        markdown_text=raw_md,
+        existing_regions=[],
+    )
+    assert len(regions) == 1
+    r = regions[0]
+    assert r.label == "diagram"
+    assert r.crop_base64
+    # Merged box should span the full diagram (around x: 493..2426, y: 534..1629 + padding)
+    assert r.bbox[0] <= 500 and r.bbox[2] >= 2420
+    assert r.bbox[1] <= 540 and r.bbox[3] >= 1620
+    assert updated_md.count("[[DIAGRAM:") == 1
+    assert "Explanation after diagram." in updated_md

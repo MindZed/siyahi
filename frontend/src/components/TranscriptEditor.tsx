@@ -17,7 +17,7 @@ interface TranscriptEditorProps {
   onRegradeQuestion?: (questionNo: string, editedText: string) => Promise<void>;
 }
 
-const TOKEN_SPLIT_RE = /(\[struck:\s*.*?\]|\[unclear:\s*[^/\]]+?\/[^\]]+?\]|\[diagram:\s*.*?\])/gi;
+const TOKEN_SPLIT_RE = /(\[\[DIAGRAM:[^\]]+\]\]|\[struck:\s*.*?\]|\[unclear:\s*[^/\]]+?\/[^\]]+?\]|\[diagram:\s*.*?\])/gi;
 
 export function TranscriptEditor({
   submissionId,
@@ -140,6 +140,31 @@ export function TranscriptEditor({
                 {alt}
               </button>
             ))}
+          </span>
+        );
+      }
+      if (/^\[\[DIAGRAM:/i.test(part)) {
+        const inner = part.replace(/^\[\[DIAGRAM:\s*/i, "").replace(/\]\]$/, "");
+        const colonIdx = inner.indexOf(":");
+        const regionId = colonIdx >= 0 ? inner.slice(0, colonIdx).trim() : inner.trim();
+        const desc = colonIdx >= 0 ? inner.slice(colonIdx + 1).trim() : "";
+        const cropUrl = diagramCropMap[regionId];
+        return (
+          <span
+            key={idx}
+            className="my-2 block overflow-hidden rounded-lg border border-slate-200 bg-slate-50/70 p-2.5 text-xs text-slate-800"
+          >
+            <span className="mb-1.5 block font-semibold text-[#1E293B]">
+              Diagram ({regionId}){desc ? ` — ${desc}` : ""}
+            </span>
+            {cropUrl && (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={apiUrl(cropUrl)}
+                alt={desc || `Diagram ${regionId}`}
+                className="max-h-64 w-auto rounded border border-slate-200 bg-white object-contain"
+              />
+            )}
           </span>
         );
       }
