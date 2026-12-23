@@ -61,14 +61,14 @@ export function EvaluationPanel({
     }
   };
 
-  // Standalone Pen-to-Print View (No Exam Rubric attached yet)
+  // Standalone Transcript View (No Exam Rubric attached yet)
   if (!evaluation) {
     const keys = Object.keys(questionRegionMap);
     return (
       <div className="flex h-full flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
         <div className="border-b border-slate-200 bg-slate-50 px-4 py-3">
           <h2 className="text-sm font-bold text-[#0F172A]">
-            Pen-to-Print Sections &amp; Regions
+            Sections &amp; Regions
           </h2>
           <p className="mt-0.5 text-xs text-[#475569]">
             Standalone transcription mode (AI Grader disabled for this script).

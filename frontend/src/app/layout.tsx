@@ -18,9 +18,9 @@ const jetBrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Siyahi — Pen-to-Print & Auditable Exam Grader",
+  title: "Siyahi — Handwritten Script OCR & Exam Desk",
   description:
-    "Pen-to-Print handwritten script transcription (.md/.pdf) and auditable rubric evaluation desk.",
+    "Faithful handwritten exam script transcription (.md/.pdf) with inline diagrams and auditable rubric evaluation.",
 };
 
 export const viewport: Viewport = {

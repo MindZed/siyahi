@@ -2,68 +2,42 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import {
-  ArrowRight,
-  Cpu,
-  Download,
-  Lock,
-  SlidersHorizontal,
-} from "lucide-react";
+import { ArrowRight, Download, Lock, SlidersHorizontal } from "lucide-react";
 import { UploadDropzone } from "@/components/UploadDropzone";
 import { api } from "@/lib/api";
-import type { ExamListItem, HealthStatus } from "@/types/schemas";
+import type { ExamListItem } from "@/types/schemas";
 
 export default function HomePage() {
-  const [health, setHealth] = useState<HealthStatus | null>(null);
   const [exams, setExams] = useState<ExamListItem[]>([]);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    Promise.all([api.health(), api.listExams()])
-      .then(([h, e]) => {
-        setHealth(h);
-        setExams(e);
-      })
+    api
+      .listExams()
+      .then(setExams)
       .catch((err: Error) => setError(err.message));
   }, []);
 
   return (
     <div className="space-y-5 sm:space-y-6">
-      {/* Top Hero */}
-      <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6">
-        <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
-          <div className="space-y-1.5">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-semibold text-blue-700">
-                Pen-to-Print + Auditable Rubric Desk
-              </span>
-              {health && (
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-[#334155]">
-                  <Cpu className="h-3.5 w-3.5 text-[#2563EB]" aria-hidden="true" />
-                  {health.mock_modal ? "Mock OCR" : "Modal L4: Qwen3.5-9B"} &middot;{" "}
-                  {health.grader_provider}
-                </span>
-              )}
-            </div>
-            <h1 className="text-xl font-bold tracking-tight text-[#0F172A] sm:text-2xl">
-              Siyahi — Handwriting OCR &amp; Exam Desk
-            </h1>
-            <p className="max-w-3xl text-sm leading-relaxed text-[#475569]">
-              Upload handwritten PDFs or camera scans to extract clean Markdown &amp; typeset PDFs,
-              inspect every stroke side-by-side, and optionally run pluggable AI rubric grading.
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <Link
-              href="/setup"
-              className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-[#1E293B] transition-colors hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 sm:w-auto"
-            >
-              <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
-              Exam Setup
-            </Link>
-          </div>
+      {/* Compact Clean Header */}
+      <section className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
+        <div>
+          <h1 className="text-xl font-bold tracking-tight text-[#0F172A] sm:text-2xl">
+            Handwritten Script OCR
+          </h1>
+          <p className="mt-1 text-sm text-[#475569]">
+            Convert handwritten pages into structured Markdown &amp; PDFs with inline diagram crops.
+          </p>
         </div>
+
+        <Link
+          href="/setup"
+          className="inline-flex min-h-[40px] shrink-0 items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-[#1E293B] shadow-sm transition-colors hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 sm:w-auto"
+        >
+          <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>Exam Setup</span>
+        </Link>
       </section>
 
       {error && (
@@ -75,27 +49,28 @@ export default function HomePage() {
         </div>
       )}
 
-      {/* Primary Upload + Live Queue + Instant MD/PDF Result Workspace */}
+      {/* Primary Dropzone + Active Border Loaders + Queue */}
       <UploadDropzone />
 
-      {/* Configured Exams Summary */}
+      {/* Exam Rubrics (compact) */}
       <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-sm font-bold text-[#0F172A] sm:text-base">
-            Configured Exam Rubrics
-          </h2>
+        <div className="mb-3 flex items-center justify-between gap-2">
+          <h2 className="text-sm font-bold text-[#0F172A]">Exam Rubrics</h2>
           <Link
             href="/setup"
-            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold text-[#2563EB] hover:bg-blue-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+            className="inline-flex min-h-[36px] items-center gap-1 rounded-lg px-2 text-xs font-semibold text-[#2563EB] hover:bg-blue-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
           >
-            <span>Manage Rubrics</span>
+            <span>Manage</span>
             <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
           </Link>
         </div>
         {exams.length === 0 ? (
-          <div className="rounded-lg border border-dashed border-slate-200 px-4 py-6 text-center text-xs text-[#475569] sm:text-sm">
-            No exam rubrics configured yet — standalone Pen-to-Print conversion works right above,
-            or create a rubric in <strong className="text-[#0F172A]">Exam Setup</strong>.
+          <div className="rounded-lg border border-dashed border-slate-200 px-4 py-5 text-center text-xs text-[#475569]">
+            No rubrics yet — standalone OCR works right above. Set up a rubric in{" "}
+            <Link href="/setup" className="font-semibold text-[#2563EB] hover:underline">
+              Exam Setup
+            </Link>{" "}
+            when you are ready for grading.
           </div>
         ) : (
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
@@ -118,7 +93,7 @@ export default function HomePage() {
                 </div>
                 <a
                   href={api.exportCsvUrl(ex.exam_id)}
-                  className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-[#1E293B] transition-colors hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+                  className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-[#1E293B] hover:bg-slate-100"
                 >
                   <Download className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>CSV</span>

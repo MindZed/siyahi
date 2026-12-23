@@ -91,7 +91,7 @@ export function TranscriptEditor({
     setFeedback(null);
     try {
       await api.updateMarkdown(submissionId, draftMarkdown, annotatedMarkdown);
-      setFeedback("Saved Markdown and regenerated Pen-to-Print PDF.");
+      setFeedback("Saved Markdown and regenerated PDF.");
       onSaved?.();
     } catch (err) {
       setFeedback(err instanceof Error ? err.message : "Failed to save Markdown");
@@ -329,7 +329,7 @@ export function TranscriptEditor({
             ) : (
               <>
                 <label className="text-xs font-semibold text-[#334155]">
-                  Edit Full Pen-to-Print Markdown
+                  Edit Full Markdown Transcript
                 </label>
                 <textarea
                   value={draftMarkdown}

@@ -12,6 +12,39 @@
   --color-border: #e4e5e7;
 }
 
+@property --siyahi-border-angle {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
+}
+
+@keyframes siyahi-border-spin {
+  to {
+    --siyahi-border-angle: 360deg;
+  }
+}
+
+/* Smooth animated box-border loader for active OCR cards */
+.ocr-border-loader {
+  position: relative;
+  border-radius: 0.75rem;
+  padding: 2px;
+  background: conic-gradient(
+    from var(--siyahi-border-angle),
+    #e2e8f0 0deg,
+    #e2e8f0 220deg,
+    #93c5fd 285deg,
+    #2563eb 330deg,
+    #e2e8f0 360deg
+  );
+  animation: siyahi-border-spin 2.2s linear infinite;
+}
+
+.ocr-border-loader-inner {
+  border-radius: calc(0.75rem - 2px);
+  background: #ffffff;
+}
+
 html {
   -webkit-tap-highlight-color: transparent;
 }
@@ -24,6 +57,10 @@ body {
 
 /* Respect reduced motion preferences */
 @media (prefers-reduced-motion: reduce) {
+  .ocr-border-loader {
+    animation: none;
+    background: #2563eb;
+  }
   *,
   *::before,
   *::after {

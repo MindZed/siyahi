@@ -7,6 +7,12 @@ import { ArrowLeft, ClipboardCheck, FileText, Loader2, ScanEye } from "lucide-re
 import { EvaluationPanel } from "@/components/EvaluationPanel";
 import { ScanViewer } from "@/components/ScanViewer";
 import { TranscriptEditor } from "@/components/TranscriptEditor";
+import {
+  OcrBorderLoader,
+  formatEngineLabel,
+  isCloudflareEngine,
+  isSubmissionActive,
+} from "@/components/OcrBorderLoader";
 import { api } from "@/lib/api";
 import type { SubmissionDetailResponse } from "@/types/schemas";
 
@@ -43,6 +49,13 @@ export default function ReviewDeskPage() {
     loadDetail();
   }, [loadDetail]);
 
+  // Auto-refresh while a submission opened in the review desk is still processing
+  useEffect(() => {
+    if (!detail || !isSubmissionActive(detail.submission.status)) return;
+    const timer = setInterval(loadDetail, 1500);
+    return () => clearInterval(timer);
+  }, [detail, loadDetail]);
+
   const handleRegradeQuestion = async (questionNo: string, editedText: string) => {
     await api.regradeQuestion(submissionId, questionNo, editedText, "Professor transcript edit");
     await loadDetail();
@@ -63,7 +76,7 @@ export default function ReviewDeskPage() {
     return (
       <div className="flex h-64 items-center justify-center gap-2 text-sm text-[#475569]">
         <Loader2 className="h-5 w-5 animate-spin text-[#2563EB]" aria-hidden="true" />
-        <span>Loading Pen-to-Print Review Desk...</span>
+        <span>Loading Review Desk...</span>
       </div>
     );
   }
@@ -106,21 +119,18 @@ export default function ReviewDeskPage() {
               </span>
             </div>
             <div className="mt-0.5 truncate text-xs text-[#475569]">
-              {detail.submission.original_filename} &middot; Engine:{" "}
-              {detail.submission.engine_used}
+              {detail.submission.original_filename} &middot;{" "}
+              {formatEngineLabel(detail.submission.engine_used)}
               {detail.submission.wall_time_sec !== null &&
                 detail.submission.wall_time_sec !== undefined && (
                   <>
                     {" "}
                     &middot;{" "}
                     <span className="font-mono font-medium text-[#0F172A]">
-                      {detail.submission.wall_time_sec.toFixed(2)}s
+                      {detail.submission.wall_time_sec.toFixed(1)}s
                     </span>{" "}
-                    ({detail.submission.ocr_time_sec?.toFixed(2) ?? "?"}s{" "}
-                    {detail.submission.engine_used.startsWith("cf:") ||
-                    detail.submission.engine_used.startsWith("cf_")
-                      ? "OCR"
-                      : "GPU"}
+                    ({detail.submission.ocr_time_sec?.toFixed(1) ?? "?"}s{" "}
+                    {isCloudflareEngine(detail.submission.engine_used) ? "OCR" : "GPU"}
                     {detail.submission.estimated_cost_usd !== null &&
                     detail.submission.estimated_cost_usd !== undefined
                       ? ` · $${detail.submission.estimated_cost_usd.toFixed(4)}`
@@ -132,6 +142,22 @@ export default function ReviewDeskPage() {
           </div>
         </div>
       </div>
+
+      {isSubmissionActive(detail.submission.status) && (
+        <OcrBorderLoader
+          status={detail.submission.status}
+          engineUsed={detail.submission.engine_used}
+          createdAt={detail.submission.created_at}
+          pageCount={detail.submission.page_count || 1}
+        >
+          <div className="text-sm font-semibold text-[#0F172A]">
+            Still processing {detail.submission.original_filename}
+          </div>
+          <div className="mt-0.5 text-xs text-[#475569]">
+            This view will update automatically as soon as transcription completes.
+          </div>
+        </OcrBorderLoader>
+      )}
 
       {/* Mobile Segmented Pane Switcher (< lg) */}
       <div
@@ -161,7 +187,7 @@ export default function ReviewDeskPage() {
         })}
       </div>
 
-      {/* 3-Pane Pen-to-Print Split Workspace (Tabbed on Mobile, 40/30/30 Split on Desktop) */}
+      {/* 3-Pane Split Workspace (Tabbed on Mobile, 40/30/30 Split on Desktop) */}
       <div className="grid grid-cols-1 gap-4 lg:h-[calc(100vh-195px)] lg:min-h-[620px] lg:grid-cols-10">
         <div
           className={`${

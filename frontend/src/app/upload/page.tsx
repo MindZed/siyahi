@@ -8,8 +8,8 @@ export default function UploadPage() {
           Handwritten Script Upload &amp; OCR Queue
         </h1>
         <p className="text-sm leading-relaxed text-[#475569]">
-          Upload handwritten student scripts to generate clean Pen-to-Print Markdown &amp; PDFs,
-          or link a locked exam rubric for criterion-by-criterion evaluation.
+          Upload handwritten scripts to generate clean Markdown &amp; PDFs with inline diagrams,
+          or link a locked exam rubric for grading.
         </p>
       </div>
       <UploadDropzone />

@@ -53,10 +53,10 @@ export function NavBar() {
             </div>
             <div className="min-w-0">
               <div className="truncate text-sm font-bold tracking-tight text-[#0F172A]">
-                Siyahi Academic Desk
+                Siyahi
               </div>
               <div className="hidden truncate text-[11px] font-medium text-[#475569] sm:block">
-                Pen-to-Print OCR &amp; Auditable Grader
+                Handwritten Script OCR &amp; Exam Desk
               </div>
             </div>
           </Link>
@@ -71,7 +71,7 @@ export function NavBar() {
                 <Cpu className="hidden h-3.5 w-3.5 shrink-0 text-[#2563EB] sm:block" aria-hidden="true" />
                 <div className="min-w-0">
                   <div className="flex items-center gap-1.5 whitespace-nowrap font-semibold text-[#0F172A]">
-                    <span className="hidden sm:inline">Modal Bill:</span>
+                    <span className="hidden sm:inline">Modal:</span>
                     <span className="font-mono">
                       ${usage.modal_total_bill_usd.toFixed(2)}
                     </span>
